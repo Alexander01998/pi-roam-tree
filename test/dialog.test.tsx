@@ -60,7 +60,7 @@ async function render(t: TestContext, editable: boolean, data = rows) {
 	);
 	t.after(() => page.close(ctx));
 	page.render(<TreeDialog session={session} source={source} onJump={() => {}} />);
-	await page.screen.findByText("The finding");
+	await page.screen.findByText("Current");
 	return { ...page, asked };
 }
 
@@ -122,6 +122,27 @@ it("switches a prompt between editing and keeping it with a summary in the defau
 		{ source, tip: 8, target: 5, summary: { focus: "", keep: 8 } },
 		{ source, tip: 8, target: 5 },
 	]);
+});
+
+it("offers Edit prompt directly on the current prompt, with nothing to summarize", async (t) => {
+	const { user, screen, asked } = await render(
+		t,
+		true,
+		rows.map((r) => (r.id === 8 ? { ...r, role: "user", text: "Follow-up" } : r)),
+	);
+	await user.click(screen.getByText("Current"));
+	assert.ok(screen.getByText(/composer for editing/));
+	assert.equal(screen.queryByRole("checkbox"), null);
+	await user.click(screen.getByRole("button", { name: "Edit prompt" }));
+	assert.deepEqual(asked, [{ source, tip: 8, target: 8 }]);
+});
+
+it("does not offer a jump to the current answer", async (t) => {
+	const { user, screen } = await render(t, true);
+	await user.click(screen.getByText("Current"));
+	assert.ok(screen.getByText(/already at this point/));
+	assert.equal(screen.queryByText("Jump here"), null);
+	assert.equal(screen.queryByText("Edit prompt"), null);
 });
 
 it("does not offer a jump on an unpaired call", async (t) => {

@@ -320,6 +320,25 @@ it("supports a plain rewind, prompt editing (including root), labels, tip resume
 	);
 });
 
+it("edits the current prompt by branching before it, even for the first prompt", async (t) => {
+	const { h, root, source } = await setup(t, async () => assert.fail("An edit must not call the model"));
+	for (const text of ["First prompt", "Follow-up\nwith details"]) {
+		const before = await root.context(ctx);
+		const current = await user(root, text);
+		const ask = { source, tip: current.id, target: current.id };
+		await assert.rejects(navigate(h, { ...ask, summary: { focus: "" } }, active, ctx), /changed/);
+		const jump = await navigate(h, ask, active, ctx);
+		assert.deepEqual(jump.draft, { text, mentions: [] });
+		const branch = (await h.conversation(conversationId(jump.conversation), ctx))!;
+		assert.deepEqual((await branch.context(ctx)).entries, before.entries);
+		assert.deepEqual((await root.context(ctx)).entries.at(-1), current);
+		const answer = await assistant(root, "Reply");
+		await assert.rejects(navigate(h, ask, active, ctx), /changed/);
+		await assert.rejects(navigate(h, { source, tip: answer.id, target: answer.id }, active, ctx), /changed/);
+	}
+	assert.equal((await branches(h, ctx)).length, 3);
+});
+
 it("does not fork when stale, when summary generation fails, or when asked to carry an earlier answer", async (t) => {
 	const { h, root, source } = await setup(t, async () => ({
 		...message("bad"),

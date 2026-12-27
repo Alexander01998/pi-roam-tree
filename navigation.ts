@@ -137,11 +137,11 @@ export async function navigate(harness: Harness, ask: Jump, stillMain: () => boo
 	check();
 	const plan = await harness.commit(async (tx) => {
 		await checkSource(tx, source, ask.tip);
-		if (ask.target === ask.tip) throw refused("changed");
 		const selected = ask.target ? await point(tx, ask.target) : undefined;
 		// A summary follows the selected entry, even for a prompt. Only a plain jump
 		// edits a prompt, branching before it and returning a composer draft.
 		const draft = selected && !ask.summary ? prompt(selected) : undefined;
+		if (!draft && ask.target === ask.tip) throw refused("changed");
 		// Use the actual preceding entry, not id-1: subagents share the ID space.
 		const cutoff =
 			selected && draft

@@ -1,3 +1,5 @@
+# Session tree
+
 > [!NOTE]
 > This plugin including the readme below is 100% vibeslop.
 >
@@ -5,8 +7,6 @@
 >
 > Screenshot:  
 > <img width="635" height="737" alt="image" src="https://github.com/user-attachments/assets/37cefc50-4cd5-4b5f-a821-f46179bcf7fc" />
-
-# Session tree
 
 `/tree` lets you go back to a point in a Pi Roam session, try another path, and return to an earlier one. It switches the session’s **main conversation for everyone**. It does not undo file changes, tool effects, or messages on other branches.
 
@@ -29,7 +29,7 @@ In the main conversation, send `/tree` by itself, press the branch button in the
 - The blue path leads to **Current**. Select a row to preview it. Save a label to find that point later; clear the label to remove it.
 - Pick an **assistant answer** to continue after it. A plain jump to an existing tip resumes it. Picking an earlier point forks the conversation, leaving its old continuation available.
 - Choose **All entries** to see tool calls. Each step shows the arguments and results together. Jumping there includes the saved results without rerunning anything. Parallel calls from one assistant message share a single jump point after the last result. An **Error** is a recorded result; **Incomplete** means the step isn’t safe to jump to.
-- Pick a **prompt** to choose where to branch. **Edit prompt** branches just before it and opens its text and mentions in the composer without sending them. With a summary, the branch starts just after the original prompt instead. Select **Session start** for an empty history.
+- Pick a **prompt**, including the one marked **Current**, and choose **Edit prompt** to branch just before it and open its text and mentions in the composer without sending them. If there’s work to summarize, choosing a summary starts the branch just after the original prompt instead. Select **Session start** for an empty history.
 - Search entry snippets, labels, or `#` followed by an entry number. Filter by prompts, labels, branch tips, or all entries (including tools). Use the chevrons to fold branches and **Show current** to reset the view. Refresh to see changes made while the sheet was open.
 - Use ↑/↓ and Page Up/Down to move, Enter to preview, Ctrl+O to cycle filters, and ←/→ on a focused fork to collapse/expand it.
 

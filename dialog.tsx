@@ -356,8 +356,9 @@ function Details({ point, model, source, read, edit, onJump, saveLabel, back, re
 	const { common, last, count } = useMemo(() => departure(model, point), [model, point]);
 	const labelId = point.labelId ?? point.id;
 	const changed = label.trim() !== (point.label ?? "");
-	const isCurrent = point.id === model.tip;
 	const user = point.role === "user";
+	// Editing goes back one entry, even when the prompt itself is current.
+	const alreadyHere = point.id === model.tip && (!user || summary);
 	const start = point.id === 0;
 	const resume = model.tips.has(point.id) && !summary;
 	const locked = jump.pending || save.pending;
@@ -381,7 +382,7 @@ function Details({ point, model, source, read, edit, onJump, saveLabel, back, re
 		if (result.kind === "done") saveLabel(point, value);
 	}
 	async function go() {
-		if (!edit || locked || isCurrent || incomplete(point)) return;
+		if (!edit || locked || alreadyHere || incomplete(point)) return;
 		const c = new AbortController();
 		cancel.current = c;
 		const result = await jump.run(async (ctx) => {
@@ -405,7 +406,7 @@ function Details({ point, model, source, read, edit, onJump, saveLabel, back, re
 	function note() {
 		if (!edit) return t("readOnly");
 		if (incomplete(point)) return t("incomplete");
-		if (isCurrent) return t("here");
+		if (alreadyHere) return t("here");
 		if (start) return t("startText");
 		if (user) return t(summary ? "afterPrompt" : "edit");
 		if (resume) return t("resume");
@@ -462,7 +463,7 @@ function Details({ point, model, source, read, edit, onJump, saveLabel, back, re
 			<div className={styles.note} aria-live="polite">
 				{note()}
 			</div>
-			{!isCurrent && !incomplete(point) && edit ? (
+			{!alreadyHere && !incomplete(point) && edit ? (
 				<>
 					{count > 0 ? (
 						<div className={styles.options}>
