@@ -1,6 +1,7 @@
 {
 	"name": "local-session-tree",
 	"version": "0.1.0",
+	"license": "MIT",
 	"type": "module",
 	"exports": {
 		"./contract": "./contract.ts"
