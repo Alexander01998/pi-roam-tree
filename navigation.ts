@@ -1,7 +1,6 @@
 import { type Context, epochNow, invalid } from "@earendil-works/pi-roam/v1";
-import { conversationId, conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { type ConversationKey, conversationId, conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
-	AgentDoc,
 	AssistantEntry,
 	type ConversationId,
 	type Cursor,
@@ -13,6 +12,7 @@ import {
 	LiveDoc,
 	type Tx,
 } from "@earendil-works/pi-roam/v1/worker";
+import type { KnownSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { type Branch, BranchSummary, type Jump } from "./contract.ts";
 import { answer, prompt, replay } from "./entries.ts";
 import { messages } from "./messages.ts";
@@ -127,12 +127,27 @@ async function checkSource(tx: Tx, source: ConversationId, tip: number) {
 	await idle(tx, source);
 }
 
+type Choices = Pick<KnownSettings, "model" | "conversations">;
+
+// Match Roam's composer for a main conversation: its own choice (including an
+// explicit clear), otherwise the session's. A historical pi.agent is not a choice.
+function selection(settings: Choices, key: ConversationKey) {
+	const own = settings.conversations.get(key)?.model;
+	const choice = own === undefined ? settings.model : own;
+	return {
+		model: choice && { provider: choice.provider, modelId: choice.model },
+		thinkingLevel: choice?.thinking ?? null,
+	};
+}
+
 /** Prepare a native, ownerless conversation. Caller promotes it only after this succeeds. */
-export async function navigate(harness: Harness, ask: Jump, stillMain: () => boolean, ctx: Context) {
+export async function navigate(harness: Harness, ask: Jump, current: () => Choices | undefined, ctx: Context) {
 	const source = conversationId(ask.source);
 	const check = () => {
 		ctx.abortSignal?.throwIfAborted();
-		if (!stillMain()) throw refused("changed");
+		const settings = current();
+		if (!settings) throw refused("changed");
+		return settings;
 	};
 	check();
 	const plan = await harness.commit(async (tx) => {
@@ -163,9 +178,14 @@ export async function navigate(harness: Harness, ask: Jump, stillMain: () => boo
 		if (ask.summary && after === ask.tip) throw refused("empty");
 		return { draft, base, after };
 	}, ctx);
-	check();
+	const settings = check();
 	const summary = ask.summary
-		? await summarize(harness, source, { ...ask.summary, after: plan.after, through: ask.tip }, ctx)
+		? await summarize(
+				harness,
+				source,
+				{ ...ask.summary, after: plan.after, through: ask.tip, model: selection(settings, ask.source).model },
+				ctx,
+			)
 		: undefined;
 	const { base, draft } = plan;
 	const keep = ask.summary?.keep;
@@ -175,19 +195,24 @@ export async function navigate(harness: Harness, ask: Jump, stillMain: () => boo
 		// running turn by switching from a now stale snapshot.
 		await checkSource(tx, source, ask.tip);
 		check();
+		// setMain doesn't replace an existing Durable model. Re-read the choice
+		// after any summary and apply it before the destination can receive a send.
+		const prepare = async (id: ConversationId) => {
+			const key = conversationKey(id);
+			await configure(tx, id, selection(check(), key));
+			check();
+			return key;
+		};
 		if (base && !draft && !summary && (await tx.latestEntryId(base.conversationId)) === base.id) {
 			await idle(tx, base.conversationId);
-			return base.conversationId; // An existing tip: resume it, including its draft.
+			return prepare(base.conversationId); // An existing tip: resume it, including its draft.
 		}
 		const preserved = keep ? answer(await point(tx, keep)) : undefined;
 		if (keep && !preserved) throw refused("changed");
-		const agent = await tx.doc(AgentDoc, source);
 		const options = { ownership: { kind: "ownerless" as const } };
 		const fork = base
 			? await tx.forkConversation(base.conversationId, base.id, options)
 			: await tx.createConversation(options);
-		if (agent.model)
-			await configure(tx, fork.id, { model: { ...agent.model }, thinkingLevel: agent.thinkingLevel ?? null });
 		if (summary) {
 			const timestamp = epochNow();
 			// Not a compaction head: the destination's history must stay in context.
@@ -197,9 +222,8 @@ export async function navigate(harness: Harness, ask: Jump, stillMain: () => boo
 			});
 			if (preserved) await tx.appendEntry(AssistantEntry, fork.id, { model: [replay(preserved, timestamp)] });
 		}
-		check();
-		return fork.id;
+		return prepare(fork.id);
 	}, ctx);
 	check();
-	return { conversation: conversationKey(destination), ...(draft ? { draft } : {}) };
+	return { conversation: destination, ...(draft ? { draft } : {}) };
 }

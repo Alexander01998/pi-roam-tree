@@ -21,7 +21,7 @@ import {
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 it(
-	"runs /tree, jumps with summary + answer to an answer, tool step and prompt, resumes a tip and edits a prompt",
+	"runs /tree, summarizes to an answer, tool step and prompt, switches providers, resumes a tip and edits a prompt",
 	{ skip: BROWSER_SKIP, timeout: 85000 },
 	async (t) => {
 		// Test a clean plugin folder outside the built-in plugins under node_modules.
@@ -52,6 +52,11 @@ it(
 					"Findings from the paper.",
 				],
 			},
+			ctx,
+		);
+		const alternate = await testModelProvider(
+			server,
+			{ workspace: pi, by: as, name: "Alternate", script: ["Alternate provider answered."] },
 			ctx,
 		);
 		const model = { provider, model: ids.model("faux-1"), thinking: "off" } as const;
@@ -174,6 +179,11 @@ it(
 		assert.ok(prompt >= 0 && prompt < summary && summary < answer);
 		assert.doesNotMatch(transcript.slice(prompt, answer), /Ran a script|Raw paper contents|Interrupted/);
 		assert.equal(await b.evaluate(`document.querySelector('${field}').innerText.trim()`), "");
+		// Switch providers before resuming the original branch. The picker alone
+		// isn't proof: the edited prompt must reach the newly selected provider.
+		await b.click("[data-providers-model-trigger]");
+		await b.click(`[data-providers-group="${alternate}"] [data-providers-model="faux-thinking"]`);
+		await b.wait(`document.querySelector('[data-providers-model-trigger]')?.innerText.includes('faux-thinking')`);
 		await b.click(launcher);
 		await b.wait(`document.querySelector('[data-point][aria-current]')`);
 		await b.evaluate(
@@ -188,5 +198,8 @@ it(
 		);
 		await press("Edit prompt");
 		await b.wait(`document.querySelector('${field}')?.innerText.trim()==='Research question'`);
+		await b.click("[data-composer-send]");
+		await b.wait(`${has("Alternate provider answered.")} || ${has("Verbatim research product.")}`);
+		assert.equal(await b.evaluate(has("Alternate provider answered.")), true);
 	},
 );

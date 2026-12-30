@@ -33,6 +33,8 @@ In the main conversation, send `/tree` by itself, press the branch button in the
 - Search entry snippets, labels, or `#` followed by an entry number. Filter by prompts, labels, branch tips, or all entries (including tools). Use the chevrons to fold branches and **Show current** to reset the view. Refresh to see changes made while the sheet was open.
 - Use ↑/↓ and Page Up/Down to move, Enter to preview, Ctrl+O to cycle filters, and ←/→ on a focused fork to collapse/expand it.
 
+New branches and resumed tips use the model and thinking level shown in the composer, not the model that originally answered there. If a prompt failed on an older plugin version with a different model named in the error, choose **Edit prompt** again and resend it.
+
 Reading requires session Read access; changing labels or switching paths requires Configure. Wait for in-progress turns, queued work, and compaction to finish before jumping. Subagent conversations are not part of this tree.
 
 If an older jump left a call marked **Interrupted**, it cut the history between the call and its result. You can keep chatting on that branch. To include the actual result, open **All entries** and jump to the combined step on the original path. This makes no changes to the earlier branch.

@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
 import { BACKGROUND_CONTEXT as ctx, withAbortSignal } from "@earendil-works/pi-roam/v1";
-import { conversationId, conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { conversationId, conversationKey, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { ModelProvider } from "@earendil-works/pi-roam/v1/providers";
+import { ids } from "@earendil-works/pi-roam/v1/testing";
 import {
 	type AssistantMessage,
 	type Conversation,
 	createModels,
 	createRegistry,
+	defineTask,
 	type EntryDraft,
 	Harness,
 	MemoryStorage,
@@ -38,7 +41,8 @@ async function setup(t: TestContext, reply: Models["completeSimple"]) {
 	const registry = createRegistry();
 	registry.install({ name: "local.session-tree.tasks", tasks: [SummaryTask] });
 	const models = Object.assign(createModels(), {
-		getModel: () => ({ id: "test", provider: "test", maxTokens: 4096, contextWindow: 128000 }),
+		getModel: (provider: string, id: string) =>
+			provider === "test" && id === "test" ? { id, provider, maxTokens: 4096, contextWindow: 128000 } : undefined,
 		completeSimple: reply,
 	});
 	const h = await Harness.open(new MemoryStorage(), { models, registry }, ctx);
@@ -50,7 +54,12 @@ const append = (c: Conversation, entry: EntryDraft) => c.commit((tx) => tx.appen
 const user = (c: Conversation, text: string) =>
 	append(c, { kind: "pi.user", model: [{ role: "user", timestamp: now, content: text }] });
 const assistant = (c: Conversation, text: string) => append(c, { kind: "pi.assistant", model: [message(text)] });
-const active = () => true;
+const selected: ModelChoice = {
+	provider: ids.thing("test", ModelProvider),
+	model: ids.model("test"),
+	thinking: "high",
+};
+const active = () => ({ model: selected, conversations: new Map() });
 const call = (c: Conversation, ...ids: string[]) => {
 	const m = message("Checking files");
 	m.stopReason = "toolUse";
@@ -319,6 +328,89 @@ it("supports a plain rewind, prompt editing (including root), labels, tip resume
 		["pi.user", "pi.assistant", BranchSummary.kind],
 	);
 });
+
+it("uses the composer model when resuming an old tip or editing a prompt on an already mismatched branch", async (t) => {
+	const { h, root, source } = await setup(t, async () => assert.fail("No request on a plain jump"));
+	const old = { provider: "old-provider", modelId: "unloaded" };
+	await root.configure({ model: old, thinkingLevel: "low" }, ctx);
+	const first = await user(root, "First prompt");
+	const answer = await assistant(root, "First answer");
+	const next = await user(root, "Next prompt");
+	const tip = await assistant(root, "Next answer");
+	const expectSelection = async (key: typeof source) => {
+		const branch = (await h.conversation(conversationId(key), ctx))!;
+		const agent = await branch.agent(ctx);
+		assert.deepEqual(agent.model, { provider: "test", modelId: "test" });
+		assert.equal(agent.thinkingLevel, "high");
+	};
+	// Editing the first prompt creates an empty conversation. Later edits fork a historical agent.
+	for (const target of [first, next]) {
+		const edit = await navigate(h, { source, tip: tip.id, target: target.id }, active, ctx);
+		await expectSelection(edit.conversation);
+	}
+	assert.deepEqual((await root.agent(ctx)).model, old);
+	const fork = await navigate(h, { source, tip: tip.id, target: answer.id }, active, ctx);
+	const resumed = await navigate(h, { source: fork.conversation, tip: answer.id, target: tip.id }, active, ctx);
+	assert.equal(resumed.conversation, source);
+	await expectSelection(source);
+});
+
+it("honors a cleared choice instead of restoring an old tip's model or the session default", async (t) => {
+	const { h, root, source } = await setup(t, async () => assert.fail("No model selected"));
+	await root.configure({ thinkingLevel: "high" }, ctx);
+	const tip = await assistant(root, "Original answer");
+	const fresh = await navigate(h, { source, tip: tip.id, target: 0 }, active, ctx);
+	const cleared = () => ({ model: selected, conversations: new Map([[source, { model: null }]]) });
+	await navigate(h, { source: fresh.conversation, tip: 0, target: tip.id }, cleared, ctx);
+	const agent = await root.agent(ctx);
+	assert.equal(agent.model, undefined);
+	assert.equal(agent.thinkingLevel, "off");
+});
+
+it("summarizes with the selected model and picks up a thinking-level change before jumping", async (t) => {
+	const settings = active();
+	settings.model = { ...selected, thinking: "low" };
+	const { h, root, source } = await setup(t, async () => {
+		settings.model = selected;
+		return message("Summary");
+	});
+	await root.configure({ model: { provider: "old-provider", modelId: "unloaded" } }, ctx);
+	const prompt = await user(root, "Question");
+	const tip = await assistant(root, "Answer");
+	const jump = await navigate(
+		h,
+		{ source, tip: tip.id, target: prompt.id, summary: { focus: "" } },
+		() => settings,
+		ctx,
+	);
+	const branch = (await h.conversation(conversationId(jump.conversation), ctx))!;
+	assert.equal((await branch.agent(ctx)).thinkingLevel, "high");
+});
+
+it(
+	"fails a pending v1 summary without disclosing the transcript to an unverified model",
+	{ timeout: 5000 },
+	async (t) => {
+		const { h, root } = await setup(t, async () => assert.fail("No verified choice"));
+		const tip = await assistant(root, "Old answer");
+		// Commit a v1 task and let the installed v2 handler pick it up, as on reload.
+		const previous = defineTask({
+			name: SummaryTask.definition.name,
+			version: 1,
+			initial: () => ({ phase: "summarize" }),
+			phases: { summarize: async () => assert.fail("Old handler") },
+			abort: async () => assert.fail("Unexpected abort"),
+		});
+		const id = await root.commit(
+			(tx) =>
+				tx.createTask(previous, { after: 0, through: tip.id, focus: "" }, { ownership: { kind: "conversation" } }),
+			ctx,
+		);
+		const { outcome } = (await h.waitForTask(id, ctx)).state;
+		assert.equal(outcome.status, "failed");
+		assert.equal(outcome.error?.message, "Choose an available model first.");
+	},
+);
 
 it("edits the current prompt by branching before it, even for the first prompt", async (t) => {
 	const { h, root, source } = await setup(t, async () => assert.fail("An edit must not call the model"));

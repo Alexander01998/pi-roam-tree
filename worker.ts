@@ -1,7 +1,7 @@
 import { type Context, defineFacet, until, withTicks } from "@earendil-works/pi-roam/v1";
 import { conversationId } from "@earendil-works/pi-roam/v1/harness";
 import { admitBySessionAccess } from "@earendil-works/pi-roam/v1/worker";
-import { HarnessPlugins, SessionHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import { HarnessPlugins, SessionHarness, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { Tree } from "./contract.ts";
 import { branches, label, navigate, page, preview, refused } from "./navigation.ts";
 import { sessionTreePlugin as plugin } from "./plugin.ts";
@@ -16,6 +16,7 @@ export default defineFacet((host, self) => {
 		Tree,
 		(_params, _principal, _admitted, object) => {
 			const current = object.registry(SessionHarness);
+			const settings = object.registry(SessionSettings);
 			const open = async (ctx: Context) => (await until(current, (h) => h !== undefined && !h.closing, ctx))!;
 			return {
 				branches: async (_args, ctx) => branches((await open(ctx)).durable, ctx),
@@ -31,12 +32,12 @@ export default defineFacet((host, self) => {
 						await h.ready(ctx);
 						const agent = h.objects && withTicks(h.objects.agent, "configure");
 						if (!agent) throw refused("changed");
-						const destination = await navigate(
-							h.durable,
-							ask,
-							() => !h.closing && agent.main.value === ask.source,
-							ctx,
-						);
+						const sourceSettings = () => {
+							if (h.closing || agent.main.value !== ask.source) return;
+							const state = settings.value;
+							if (state?.known && !state.ended && state.main === ask.source) return state;
+						};
+						const destination = await navigate(h.durable, ask, sourceSettings, ctx);
 						await agent.setMain({ conversation: destination.conversation }, ctx);
 						return destination;
 					} finally {
